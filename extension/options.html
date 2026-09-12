@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Webcal Aggregator settings</title>
+    <link rel="stylesheet" href="ui.css" />
+    <style>
+      html, body { margin: 0; background: #f8f9fa; }
+      @media (prefers-color-scheme: dark) { html, body { background: #131314; } }
+      main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      .wa-root { border-radius: 16px; border: 1px solid var(--wa-border); overflow: hidden; }
+      .field { margin-bottom: 18px; }
+      .hint { font-size: 12px; color: var(--wa-muted); margin-top: 4px; }
+      #result { margin-top: 12px; min-height: 22px; font-size: 13px; }
+      .ok { color: var(--wa-ok-fg); }
+      .err { color: var(--wa-err-fg); }
+      code { font-family: Roboto Mono, Menlo, Consolas, monospace; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="wa-root">
+        <div class="wa-header"><h2 class="wa-title">Webcal Aggregator settings</h2></div>
+        <div class="wa-body">
+          <p class="wa-muted">
+            The extension needs a running Webcal Aggregator server. It hosts the combined feeds that Google Calendar
+            (and your wife's calendar, and your work calendar) subscribe to. See the project README for hosting options.
+          </p>
+          <div class="field">
+            <label class="wa-label" for="serverUrl">Server URL</label>
+            <input class="wa-input" id="serverUrl" type="url" placeholder="https://cal.example.com" spellcheck="false" />
+            <div class="hint">Must be reachable from the internet over HTTPS so Google Calendar can fetch feeds.</div>
+          </div>
+          <div class="field">
+            <label class="wa-label" for="apiKey">API key</label>
+            <input class="wa-input" id="apiKey" type="password" placeholder="The WEBCAL_API_KEY value configured on the server" spellcheck="false" />
+            <div class="hint">Sent as a bearer token on every management request. Feed links themselves need no key.</div>
+          </div>
+          <div class="wa-actions">
+            <button class="wa-btn wa-btn-primary" id="save" type="button">Save &amp; test connection</button>
+          </div>
+          <div id="result"></div>
+        </div>
+      </div>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

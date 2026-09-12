@@ -1,0 +1,15 @@
+services:
+  webcal-aggregator:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      WEBCAL_API_KEY: ${WEBCAL_API_KEY:?set WEBCAL_API_KEY in .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-900}
+    volumes:
+      - webcal-data:/data
+
+volumes:
+  webcal-data:

@@ -1,0 +1,18 @@
+{
+  "name": "webcal-aggregator",
+  "version": "0.1.0",
+  "description": "Combine multiple calendar subscriptions into a single shareable webcal link",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test \"server/test/**/*.test.js\"",
+    "icons": "node extension/scripts/make-icons.js",
+    "test:e2e": "node extension/test/e2e.mjs"
+  },
+  "license": "MIT"
+}
