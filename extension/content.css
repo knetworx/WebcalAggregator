@@ -1,0 +1,63 @@
+/* Styles for what the content script injects into calendar.google.com */
+
+.wa-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.wa-dialog {
+  width: min(720px, 100%);
+  max-height: min(85vh, 900px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 28px;
+  overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+.wa-dialog .wa-root { flex: 1; min-height: 0; }
+.wa-dialog .wa-header { padding: 20px 24px 16px; }
+.wa-dialog .wa-body { padding: 20px 24px 24px; }
+
+/* Injected nav entries mimic Google's own by cloning them; these only tweak the label. */
+.wa-nav-item { cursor: pointer; }
+.wa-nav-item.wa-nav-active { font-weight: 500; }
+
+/* Fallback launcher shown only when the settings nav could not be found. */
+.wa-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2147482999;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border: none;
+  border-radius: 999px;
+  background: #0b57d0;
+  color: #fff;
+  font: 500 14px "Google Sans", Roboto, Arial, sans-serif;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+.wa-fab svg { width: 20px; height: 20px; }
+
+.wa-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  z-index: 2147483001;
+  padding: 12px 20px;
+  border-radius: 8px;
+  background: #323232;
+  color: #fff;
+  font: 14px Roboto, Arial, sans-serif;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  max-width: 80vw;
+}
