@@ -83,8 +83,11 @@
 .wa-linkrow .wa-input { flex: 1; }
 .wa-sources { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .wa-source { display: flex; align-items: center; gap: 8px; }
-.wa-source-fields { display: flex; gap: 8px; flex: 1; min-width: 0; }
+.wa-source-fields { display: flex; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
 .wa-source-fields .wa-input:first-child { flex: 1; min-width: 0; }
+/* Per-subscription prefix toggle: sits in the source row, so drop .wa-checkbox's block margin. */
+.wa-checkbox-inline { margin-top: 0; flex: none; white-space: nowrap; }
+.wa-checkbox-inline input[type="checkbox"]:disabled { opacity: 0.4; cursor: not-allowed; }
 .wa-chip {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 999px; font-size: 11px; white-space: nowrap;

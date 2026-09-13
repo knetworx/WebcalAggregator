@@ -4,16 +4,29 @@
  * through the service worker (see background.js).
  */
 (function () {
+  /**
+   * Reloading the extension orphans the content script already running in an open
+   * Calendar tab: every sendMessage from it then fails with a message Chrome writes
+   * for developers, not users. Rewrite those into the one action that fixes it.
+   */
+  function friendly(err) {
+    const message = (err && err.message) || String(err);
+    if (/context invalidated|receiving end does not exist|message port closed/i.test(message)) {
+      return new Error('Extension was reloaded. Refresh this Google Calendar tab to reconnect.');
+    }
+    return err instanceof Error ? err : new Error(message);
+  }
+
   function send(msg) {
     return new Promise((resolve, reject) => {
       try {
         chrome.runtime.sendMessage(msg, (res) => {
           const err = chrome.runtime.lastError;
-          if (err) reject(new Error(err.message));
+          if (err) reject(friendly(err));
           else resolve(res);
         });
       } catch (err) {
-        reject(err);
+        reject(friendly(err));
       }
     });
   }
