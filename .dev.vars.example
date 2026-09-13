@@ -1,0 +1,10 @@
+# Copy to .dev.vars (gitignored) for local `npm run worker:dev`.
+# On the deployed Worker these live elsewhere: WEBCAL_API_KEY is set with
+# `wrangler secret put`, everything else in the [vars] block of wrangler.toml.
+
+# Generate with: openssl rand -hex 32
+WEBCAL_API_KEY=change-me
+
+# Handy locally so you can point an aggregate at a feed on your own machine.
+# Leave false in production — it is an SSRF guard.
+ALLOW_PRIVATE_URLS=true

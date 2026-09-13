@@ -6,7 +6,7 @@ Two parts:
 
 | Part | What it does |
 | --- | --- |
-| `server/` | Tiny zero-dependency Node service. Stores your aggregates, fetches the upstream feeds, merges them, and serves the combined `.ics` at a secret URL. |
+| `server/` | Tiny zero-dependency service. Stores your aggregates, fetches the upstream feeds, merges them, and serves the combined `.ics` at a secret URL. The request handler is a plain `(Request) => Response` function, so the same code runs on Node (`server/index.js`) and on Cloudflare Workers (`worker/index.js`). |
 | `extension/` | Chrome extension (Manifest V3). Adds an **Aggregate calendar** entry under *Add calendar* in Google Calendar settings, plus an **Aggregate calendars** section for editing existing ones. Also works from the toolbar popup. |
 
 <p align="center">
@@ -33,9 +33,36 @@ Google Calendar refreshes URL subscriptions on its own schedule (usually every 1
 
 ## 1. Run the server
 
-The server must be reachable from the public internet over HTTPS, because Google's servers fetch the feed, not your browser. Any small VPS, Fly.io, Railway, Render, a Raspberry Pi behind Cloudflare Tunnel, etc. works.
+The server must be reachable from the public internet over HTTPS, because Google's servers fetch the feed, not your browser. Any small VPS, Fly.io, Railway, Render, a Raspberry Pi behind Cloudflare Tunnel, etc. works — or Cloudflare Workers, which needs no host at all.
 
-### Docker (recommended)
+### Cloudflare Workers (recommended — free, nothing to host)
+
+The same code runs on Workers: [server/app.js](server/app.js) is a plain `(Request) => Response` handler, and aggregates live in Workers KV instead of a JSON file. The free tier (100k requests/day) is far more than a calendar feed needs, and `*.workers.dev` gives you public HTTPS without owning a domain.
+
+```bash
+npm install
+npx wrangler login                              # opens a browser; free signup, no credit card
+
+npx wrangler kv namespace create AGGREGATES     # prints an id — paste it into wrangler.toml
+npx wrangler secret put WEBCAL_API_KEY          # paste a key from: openssl rand -hex 32
+
+npm run worker:deploy
+```
+
+Deploy prints your URL, e.g. `https://webcal-aggregator.<your-subdomain>.workers.dev`. That host is what the extension talks to and what Google fetches; leave `PUBLIC_BASE_URL` empty and feed links are derived from it automatically.
+
+To run it locally first — simulated KV, no account needed:
+
+```bash
+cp .dev.vars.example .dev.vars   # then put your API key in it
+npm run worker:dev               # http://127.0.0.1:8787
+```
+
+`npm run worker:tail` streams live logs from the deployed Worker.
+
+**KV is eventually consistent**: a newly created aggregate can take up to ~60s to be visible in every region. This is invisible in normal use because every mutating endpoint returns the full updated object, so the extension never re-reads to see its own write.
+
+### Docker
 
 ```bash
 git clone https://github.com/knetworx/WebcalAggregator
@@ -61,18 +88,26 @@ Data lives in the `webcal-data` volume as a single JSON file. Back it up if you 
 WEBCAL_API_KEY=... PUBLIC_BASE_URL=https://cal.example.com node server/index.js
 ```
 
+`server/index.js` reads `process.env` directly and does not parse `.env` itself. To use an env file, let Node load it:
+
+```bash
+node --env-file=.env server/index.js   # same as: npm run dev
+```
+
 ### Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `WEBCAL_API_KEY` | (required) | Bearer token for the management API. |
 | `PUBLIC_BASE_URL` | derived from request | Base URL used when building feed links. Set it when behind a proxy. |
-| `PORT` | `8080` | Listen port. |
-| `DATA_FILE` | `./data/aggregates.json` | Where aggregates are stored. |
+| `PORT` | `8080` | Listen port. Node only. |
+| `DATA_FILE` | `./data/aggregates.json` | Where aggregates are stored. Node only; on Workers this is the `AGGREGATES` KV namespace. |
 | `CACHE_TTL_SECONDS` | `900` | How long an upstream fetch is reused. |
 | `FETCH_TIMEOUT_MS` | `15000` | Upstream fetch timeout. |
 | `MAX_FEED_BYTES` | `5242880` | Refuse upstream feeds larger than this. |
 | `ALLOW_PRIVATE_URLS` | `false` | Allow subscribing to localhost / LAN feeds. |
+
+The same names are used on every runtime; only where you set them differs. Node reads `process.env` (via `--env-file=.env`), Docker Compose reads `.env`, and Workers reads `[vars]` in `wrangler.toml` — except `WEBCAL_API_KEY`, which belongs in `wrangler secret put` (or `.dev.vars` locally) so it never lands in git.
 
 ## 2. Install the extension
 

@@ -4,3 +4,7 @@ extension
 docs
 .git
 .env
+.dev.vars
+.wrangler
+wrangler.toml
+worker
