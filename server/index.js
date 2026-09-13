@@ -1,9 +1,11 @@
+import path from 'node:path';
 import { loadConfig } from './config.js';
 import { Store } from './store.js';
 import { FeedFetcher } from './fetcher.js';
-import { createServer } from './app.js';
+import { createServer } from './node-server.js';
 
 const config = loadConfig();
+config.dataFile = path.resolve(config.dataFile);
 
 if (!config.apiKey) {
   console.warn('WARNING: WEBCAL_API_KEY is not set; the management API will refuse every request.');

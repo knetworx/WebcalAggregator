@@ -1,4 +1,3 @@
-import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { mergeCalendars } from './ical.js';
 import { normalizeSourceUrl } from './fetcher.js';
@@ -13,28 +12,33 @@ export class HttpError extends Error {
 }
 
 /**
- * Build the request handler. Everything is plain node:http to keep the server
- * dependency-free; the routing surface is small enough that a framework isn't worth it.
+ * Build the request handler as a plain Fetch-API function: (Request) => Promise<Response>.
+ *
+ * This is the runtime-agnostic core. Node runs it through the adapter in node-server.js;
+ * Cloudflare Workers calls it directly from worker/index.js. Keeping it on Request/Response
+ * means the routing and validation logic exists exactly once.
  */
-export function createApp({ config, store, fetcher, log = console }) {
-  const publicBase = (req) => {
+export function createHandler({ config, store, fetcher, log = console }) {
+  const publicBase = (request, url) => {
     if (config.publicBaseUrl) return config.publicBaseUrl;
-    const proto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
-    const host = (req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+    const proto = (request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '')).split(',')[0].trim();
+    const host = (request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host || 'localhost')
+      .split(',')[0]
+      .trim();
     return `${proto}://${host}`;
   };
 
-  const feedUrls = (req, agg) => {
-    const base = publicBase(req);
+  const feedUrls = (request, url, agg) => {
+    const base = publicBase(request, url);
     const https = `${base}/cal/${agg.feedToken}/${slug(agg.name)}.ics`;
     return { feedUrl: https, webcalUrl: https.replace(/^https?:\/\//, 'webcal://') };
   };
 
-  const present = (req, agg) => ({ ...agg, ...feedUrls(req, agg) });
+  const present = (request, url, agg) => ({ ...agg, ...feedUrls(request, url, agg) });
 
-  const requireAuth = (req) => {
+  const requireAuth = (request) => {
     if (!config.apiKey) throw new HttpError(503, 'Server has no WEBCAL_API_KEY configured');
-    const header = req.headers.authorization || '';
+    const header = request.headers.get('authorization') || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
     if (!token || !safeEqual(token, config.apiKey)) throw new HttpError(401, 'Invalid or missing API key');
   };
@@ -80,19 +84,19 @@ export function createApp({ config, store, fetcher, log = console }) {
   const sourceStatus = (agg) =>
     agg.sources.map((src) => ({ id: src.id, url: src.url, name: src.name, prefix: src.prefix, ...fetcher.status(src.url) }));
 
-  async function handleApi(req, res, url) {
+  async function handleApi(request, url) {
     const parts = url.pathname.split('/').filter(Boolean); // ['api', 'aggregates', id, 'sources', sid]
-    const method = req.method;
+    const method = request.method;
 
-    if (parts[1] === 'health') return json(res, 200, { ok: true, version: '0.1.0' });
+    if (parts[1] === 'health') return json(200, { ok: true, version: '0.1.0' });
 
-    requireAuth(req);
+    requireAuth(request);
 
     if (parts[1] === 'validate-url' && method === 'POST') {
-      const body = await readJson(req);
+      const body = await readJson(request);
       const source = validateSource({ url: body.url });
       const r = await fetcher.get(source.url);
-      return json(res, 200, { url: source.url, ...fetcher.status(source.url), ok: !r.error || Boolean(r.calendar) });
+      return json(200, { url: source.url, ...fetcher.status(source.url), ok: !r.error || Boolean(r.calendar) });
     }
 
     if (parts[1] !== 'aggregates') throw new HttpError(404, 'Not found');
@@ -101,35 +105,35 @@ export function createApp({ config, store, fetcher, log = console }) {
     const sid = parts[4];
 
     if (!id) {
-      if (method === 'GET') return json(res, 200, { aggregates: store.list().map((a) => present(req, a)) });
+      if (method === 'GET') return json(200, { aggregates: store.list().map((a) => present(request, url, a)) });
       if (method === 'POST') {
-        const body = await readJson(req);
+        const body = await readJson(request);
         const name = validateName(body.name);
         const sources = Array.isArray(body.sources) ? body.sources.map(validateSource) : [];
         const description = typeof body.description === 'string' ? body.description.slice(0, 1000) : '';
         const agg = await store.create({ name, description, sources });
         log.info?.(`created aggregate ${agg.id} "${agg.name}" with ${agg.sources.length} source(s)`);
-        return json(res, 201, present(req, agg));
+        return json(201, present(request, url, agg));
       }
       throw new HttpError(405, 'Method not allowed');
     }
 
     if (!sub) {
-      if (method === 'GET') return json(res, 200, present(req, loadAggregate(id)));
+      if (method === 'GET') return json(200, present(request, url, loadAggregate(id)));
       if (method === 'PATCH' || method === 'PUT') {
         loadAggregate(id);
-        const body = await readJson(req);
+        const body = await readJson(request);
         const patch = {};
         if (body.name !== undefined) patch.name = validateName(body.name);
         if (body.description !== undefined) patch.description = String(body.description).slice(0, 1000);
         if (Array.isArray(body.sources)) patch.sources = body.sources.map(validateSource);
         const agg = await store.update(id, patch);
-        return json(res, 200, present(req, agg));
+        return json(200, present(request, url, agg));
       }
       if (method === 'DELETE') {
         loadAggregate(id);
         await store.remove(id);
-        return json(res, 200, { ok: true });
+        return json(200, { ok: true });
       }
       throw new HttpError(405, 'Method not allowed');
     }
@@ -137,46 +141,46 @@ export function createApp({ config, store, fetcher, log = console }) {
     if (sub === 'status' && method === 'GET') {
       const agg = loadAggregate(id);
       await gather(agg, { force: url.searchParams.get('refresh') === '1' });
-      return json(res, 200, { id: agg.id, sources: sourceStatus(agg) });
+      return json(200, { id: agg.id, sources: sourceStatus(agg) });
     }
 
     if (sub === 'refresh' && method === 'POST') {
       const agg = loadAggregate(id);
       for (const s of agg.sources) fetcher.invalidate(s.url);
       await gather(agg, { force: true });
-      return json(res, 200, { id: agg.id, sources: sourceStatus(agg) });
+      return json(200, { id: agg.id, sources: sourceStatus(agg) });
     }
 
     if (sub === 'rotate-token' && method === 'POST') {
       loadAggregate(id);
       const agg = await store.rotateToken(id);
-      return json(res, 200, present(req, agg));
+      return json(200, present(request, url, agg));
     }
 
     if (sub === 'sources') {
       if (!sid && method === 'POST') {
         loadAggregate(id);
-        const body = await readJson(req);
+        const body = await readJson(request);
         const source = validateSource(body);
         const agg = await store.addSource(id, source);
-        return json(res, 201, present(req, agg));
+        return json(201, present(request, url, agg));
       }
       if (sid && (method === 'PATCH' || method === 'PUT')) {
         loadAggregate(id);
-        const body = await readJson(req);
+        const body = await readJson(request);
         const patch = {};
         if (body.url !== undefined) patch.url = validateSource({ url: body.url }).url;
         if (body.name !== undefined) patch.name = String(body.name).trim().slice(0, 200);
         if (body.prefix !== undefined) patch.prefix = String(body.prefix).slice(0, 50);
         const agg = await store.updateSource(id, sid, patch);
         if (!agg) throw new HttpError(404, 'Source not found');
-        return json(res, 200, present(req, agg));
+        return json(200, present(request, url, agg));
       }
       if (sid && method === 'DELETE') {
         loadAggregate(id);
         const agg = await store.removeSource(id, sid);
         if (!agg) throw new HttpError(404, 'Source not found');
-        return json(res, 200, present(req, agg));
+        return json(200, present(request, url, agg));
       }
       throw new HttpError(405, 'Method not allowed');
     }
@@ -184,13 +188,13 @@ export function createApp({ config, store, fetcher, log = console }) {
     throw new HttpError(404, 'Not found');
   }
 
-  async function handleFeed(req, res, url) {
+  async function handleFeed(request, url) {
     // /cal/<token>.ics  |  /cal/<token>/<anything>.ics  |  /cal/<token>
     const parts = url.pathname.split('/').filter(Boolean);
     const token = (parts[1] || '').replace(/\.ics$/i, '');
     const agg = token && store.getByToken(token);
     if (!agg) throw new HttpError(404, 'Calendar not found');
-    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+    if (request.method !== 'GET' && request.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
 
     const results = await gather(agg);
     const failures = results.filter((r) => !r.calendar);
@@ -201,81 +205,64 @@ export function createApp({ config, store, fetcher, log = console }) {
       description: agg.description,
       sources: results.map((r) => ({ id: r.source.id, prefix: r.source.prefix, calendar: r.calendar })),
     });
-    res.writeHead(200, {
-      'Content-Type': 'text/calendar; charset=utf-8',
-      'Content-Disposition': `inline; filename="${slug(agg.name)}.ics"`,
-      'Cache-Control': 'public, max-age=300',
-      'X-Aggregate-Sources': String(agg.sources.length),
-      'X-Aggregate-Failed': String(failures.length),
+
+    return new Response(request.method === 'HEAD' ? null : ics, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'Content-Disposition': `inline; filename="${slug(agg.name)}.ics"`,
+        'Cache-Control': 'public, max-age=300',
+        'X-Aggregate-Sources': String(agg.sources.length),
+        'X-Aggregate-Failed': String(failures.length),
+        ...CORS,
+      },
     });
-    res.end(req.method === 'HEAD' ? undefined : ics);
   }
 
-  return async function handler(req, res) {
-    const url = new URL(req.url, 'http://localhost');
-    cors(res);
+  return async function handler(request) {
+    const url = new URL(request.url);
     try {
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204);
-        return res.end();
-      }
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
       if (url.pathname === '/' || url.pathname === '/api') {
-        return json(res, 200, { name: 'WebcalAggregator', feeds: '/cal/<token>.ics', api: '/api/aggregates' });
+        return json(200, { name: 'WebcalAggregator', feeds: '/cal/<token>.ics', api: '/api/aggregates' });
       }
-      if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
-      if (url.pathname.startsWith('/cal/')) return await handleFeed(req, res, url);
+      if (url.pathname.startsWith('/api/')) return await handleApi(request, url);
+      if (url.pathname.startsWith('/cal/')) return await handleFeed(request, url);
       throw new HttpError(404, 'Not found');
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
       if (status >= 500) log.error?.(err);
-      if (!res.headersSent) json(res, status, { error: err.message || 'Internal error' });
-      else res.end();
+      return json(status, { error: err.message || 'Internal error' });
     }
   };
 }
 
-export function createServer(deps) {
-  return http.createServer(createApp(deps));
-}
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
 
-function cors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-  res.setHeader('Access-Control-Max-Age', '86400');
-}
-
-function json(res, status, body) {
-  const text = JSON.stringify(body);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(text);
-}
-
-function readJson(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > JSON_LIMIT) {
-        reject(new HttpError(413, 'Request body too large'));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      const text = Buffer.concat(chunks).toString('utf8');
-      if (!text.trim()) return resolve({});
-      try {
-        const parsed = JSON.parse(text);
-        resolve(parsed && typeof parsed === 'object' ? parsed : {});
-      } catch {
-        reject(new HttpError(400, 'Body must be valid JSON'));
-      }
-    });
-    req.on('error', reject);
+function json(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
   });
+}
+
+async function readJson(request) {
+  const declared = Number(request.headers.get('content-length') || 0);
+  if (declared > JSON_LIMIT) throw new HttpError(413, 'Request body too large');
+  const text = await request.text();
+  if (text.length > JSON_LIMIT) throw new HttpError(413, 'Request body too large');
+  if (!text.trim()) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    throw new HttpError(400, 'Body must be valid JSON');
+  }
 }
 
 function safeEqual(a, b) {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { Store } from '../store.js';
 import { FeedFetcher } from '../fetcher.js';
-import { createServer } from '../app.js';
+import { createServer } from '../node-server.js';
 import { loadConfig } from '../config.js';
 import { unfold } from '../ical.js';
 
