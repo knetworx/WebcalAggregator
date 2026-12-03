@@ -1,0 +1,26 @@
+name = "webcal-aggregator"
+main = "worker/index.js"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Aggregate storage. Replace the id below with the one printed by:
+#   npx wrangler kv namespace create AGGREGATES
+[[kv_namespaces]]
+binding = "AGGREGATES"
+id = "372d51bf111441978d896c2dd3de1d7f"
+
+[vars]
+# Leave PUBLIC_BASE_URL empty to derive feed links from the incoming request host,
+# which is correct for both *.workers.dev and a custom domain.
+PUBLIC_BASE_URL = ""
+CACHE_TTL_SECONDS = "900"
+FETCH_TIMEOUT_MS = "15000"
+MAX_FEED_BYTES = "5242880"
+ALLOW_PRIVATE_URLS = "false"
+
+# WEBCAL_API_KEY is a secret, not a var. Set it with:
+#   npx wrangler secret put WEBCAL_API_KEY
+# For local `wrangler dev`, put it in .dev.vars instead.
+
+[observability]
+enabled = true

@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { Store } from '../../server/store.js';
 import { FeedFetcher } from '../../server/fetcher.js';
-import { createServer } from '../../server/app.js';
+import { createServer } from '../../server/node-server.js';
 import { loadConfig } from '../../server/config.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

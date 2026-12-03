@@ -30,6 +30,7 @@
   let dialog = null;
   let lastHref = '';
   let fabTimer = null;
+  let renderedNavSignature = null;
 
   // ---- helpers ---------------------------------------------------------------------
   const isSettingsPage = () => /\/calendar\/(u\/\d+\/)?r\/settings/.test(location.pathname);
@@ -60,14 +61,35 @@
     return null;
   }
 
+  /** Selector for things that look like their own nav row, used to detect containers. */
+  const NAV_ITEM_SELECTOR = 'a[href], [role="tab"], [role="link"], [role="treeitem"], [role="menuitem"], [role="option"]';
+  const MAX_ITEM_DESCENDANTS = 40;
+
+  /**
+   * True when `candidate` is a single nav row rather than a section wrapping several.
+   * Cloning a wrapper duplicates every row inside it — and because cloneNavItem() strips
+   * href/jsaction from the copy, those duplicates render as dead calendars sitting on top
+   * of the real ones. Reject anything containing nav rows unrelated to the matched label.
+   */
+  function isSingleNavItem(candidate, origin) {
+    if (candidate.querySelectorAll('*').length > MAX_ITEM_DESCENDANTS) return false;
+    for (const inner of candidate.querySelectorAll(NAV_ITEM_SELECTOR)) {
+      if (inner !== origin && !inner.contains(origin)) return false;
+    }
+    return true;
+  }
+
   function navItemFor(el) {
     let cur = el;
     for (let i = 0; i < 8 && cur && cur !== document.body; i++) {
       const role = cur.getAttribute && cur.getAttribute('role');
-      if (cur.tagName === 'A' || (role && NAV_ROLES.has(role))) return cur;
+      if (cur.tagName === 'A' || (role && NAV_ROLES.has(role))) {
+        // Fall back to the label element itself rather than clone a whole section.
+        return isSingleNavItem(cur, el) ? cur : el;
+      }
       cur = cur.parentElement;
     }
-    return el.parentElement || el;
+    return el.parentElement && isSingleNavItem(el.parentElement, el) ? el.parentElement : el;
   }
 
   function cloneNavItem(item, originalLabel, newLabel, key) {
@@ -159,6 +181,10 @@
 
   function injectNav() {
     if (!isSettingsPage()) return false;
+    // Runs before the existing-node check so a node Google adopted is disowned and then
+    // re-created in this same pass. Disowning only touches attributes, which is not a
+    // childList mutation, so the observer would not otherwise wake us to rebuild.
+    disownAdoptedNodes();
     const existing = document.querySelector('[data-wa-nav="create"]');
     if (existing && document.contains(existing)) {
       renderAggregateNav();
@@ -169,6 +195,7 @@
     const item = navItemFor(fromUrlText);
     const create = cloneNavItem(item, fromUrlText.textContent.trim(), LABELS.createItem, 'create');
     create.addEventListener('click', (e) => {
+      if (create.dataset.waNav !== 'create' || (create.textContent || '').trim() !== LABELS.createItem) return;
       e.preventDefault();
       e.stopPropagation();
       create.classList.add('wa-nav-active');
@@ -180,10 +207,63 @@
     return true;
   }
 
+  /** Identity of the nav we want on screen, so we can skip rebuilding an identical one. */
+  function navSignature() {
+    return JSON.stringify(aggregates.map((agg) => [agg.id, agg.name]));
+  }
+
+  /** The label we wrote into a given injected node, so we can tell if it still holds it. */
+  function expectedLabelFor(node) {
+    if (node.dataset.waNav === 'header') return LABELS.sectionHeader;
+    if (node.dataset.waNav === 'create') return LABELS.createItem;
+    const agg = aggregates.find((a) => a.id === node.dataset.waId);
+    return agg ? agg.name : null;
+  }
+
+  /**
+   * We insert clones into a list that Google's own renderer owns. When the settings SPA
+   * re-renders that list it can adopt one of our nodes and patch a different calendar's
+   * content into it — the node keeps our marker and our click handler while displaying
+   * one of the user's calendars, so clicking that calendar opened our dialog.
+   *
+   * Detect adopted nodes by the label no longer matching what we wrote, and disown them:
+   * strip our attributes and leave the node alone. It belongs to Google now, and deleting
+   * it would remove a real calendar from the nav.
+   */
+  function disownAdoptedNodes() {
+    let adopted = 0;
+    for (const node of document.querySelectorAll('[data-wa-nav]')) {
+      const expected = expectedLabelFor(node);
+      if (expected !== null && (node.textContent || '').trim() === expected) continue;
+      delete node.dataset.waNav;
+      delete node.dataset.waId;
+      node.classList.remove('wa-nav-item', 'wa-nav-active');
+      adopted++;
+    }
+    return adopted;
+  }
+
   function renderAggregateNav() {
     if (!isSettingsPage()) return;
+
+    // Rebuilding unconditionally is what made this loop: every remove()/insert() below is
+    // a childList mutation, the observer watches the whole subtree, and it schedules another
+    // inject 250ms later — forever. Bail out when the rendered nav already matches, so a
+    // steady state produces no mutations at all. If Google re-rendered its own nav and
+    // dropped our nodes, the count check below fails and we rebuild as intended.
+    disownAdoptedNodes();
+    const signature = navSignature();
+    const onPage = document.querySelectorAll('[data-wa-nav="agg"]').length;
+    const headerOk = !aggregates.length || document.querySelector('[data-wa-nav="header"]');
+    if (signature === renderedNavSignature && onPage === aggregates.length && headerOk) return;
+
+    // Only ever remove nodes still holding the label we gave them; disowned ones are Google's.
     document.querySelectorAll('[data-wa-nav="agg"], [data-wa-nav="header"]').forEach((n) => n.remove());
-    if (!aggregates.length) return;
+    renderedNavSignature = null;
+    if (!aggregates.length) {
+      renderedNavSignature = signature;
+      return;
+    }
     const templateText = findElementByText(LABELS.fromUrl);
     const headerText = findElementByText(LABELS.otherCalendarsHeader);
     if (!templateText || !headerText) return;
@@ -194,6 +274,9 @@
       const el = cloneNavItem(template, templateText.textContent.trim(), agg.name, 'agg');
       el.dataset.waId = agg.id;
       el.addEventListener('click', (e) => {
+        // If Google's renderer repurposed this node, it is showing one of the user's own
+        // calendars now. Let the click through untouched instead of opening our dialog.
+        if (el.dataset.waNav !== 'agg' || (el.textContent || '').trim() !== agg.name) return;
         e.preventDefault();
         e.stopPropagation();
         el.classList.add('wa-nav-active');
@@ -202,6 +285,7 @@
       return el;
     });
     headerEl.before(header, ...items);
+    renderedNavSignature = signature;
   }
 
   function ensureFab() {
@@ -278,6 +362,7 @@
 
   function onUrlChange() {
     lastHref = location.href;
+    renderedNavSignature = null; // Google rebuilds its nav across routes; force a re-render.
     if (isSettingsPage()) {
       scheduleInject();
       maybePrefill();
@@ -287,12 +372,39 @@
     }
   }
 
-  new MutationObserver(() => {
-    if (location.href !== lastHref) onUrlChange();
-    else if (isSettingsPage()) scheduleInject();
+  /** Nodes this extension owns — mutations involving only these are our own echo. */
+  function isOurNode(node) {
+    if (node.nodeType !== 1) return false;
+    return Boolean(
+      node.closest('[data-wa-nav], .wa-backdrop, .wa-fab, .wa-toast') ||
+        node.matches('[data-wa-nav], .wa-backdrop, .wa-fab, .wa-toast'),
+    );
+  }
+
+  /** True when every node added or removed in this batch belongs to us. */
+  function onlyOurMutations(records) {
+    return records.every((rec) => {
+      const nodes = [...rec.addedNodes, ...rec.removedNodes];
+      return nodes.length > 0 && nodes.every(isOurNode);
+    });
+  }
+
+  new MutationObserver((records) => {
+    if (location.href !== lastHref) return onUrlChange();
+    // Ignore the mutations we caused ourselves, so injecting can never schedule another inject.
+    if (onlyOurMutations(records)) return;
+    if (isSettingsPage()) scheduleInject();
   }).observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener('popstate', () => setTimeout(onUrlChange, 0));
   setInterval(() => { if (location.href !== lastHref) onUrlChange(); }, 750);
+
+  // Aggregates are server state, so a tab that has been sitting in the background can be
+  // showing a stale list — create one in another tab and this nav would not know about it
+  // until a reload. Re-fetch whenever the tab becomes visible again, which is exactly when
+  // the user has come back from doing something elsewhere.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isSettingsPage()) loadAggregates();
+  });
 
   onUrlChange();
 })();

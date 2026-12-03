@@ -122,11 +122,22 @@
             name: agg.name,
             feedUrl: agg.feedUrl,
             webcalUrl: agg.webcalUrl,
-            sources: agg.sources.map((s) => ({ id: s.id, url: s.url, name: s.name || '', key: s.id })),
-            prefixTitles: agg.sources.some((s) => s.prefix),
+            // prefixTitles is per subscription: deriving one flag with .some() used to turn
+            // prefixing on for every source as soon as any one of them had a prefix.
+            sources: agg.sources.map((s) => ({
+              id: s.id, url: s.url, name: s.name || '', prefixTitles: Boolean(s.prefix), key: s.id,
+            })),
             status: {},
           }
-        : { id: null, name: '', sources: [{ url: '', name: '', key: 'n0' }, { url: '', name: '', key: 'n1' }], prefixTitles: false, status: {} };
+        : {
+            id: null,
+            name: '',
+            sources: [
+              { url: '', name: '', prefixTitles: false, key: 'n0' },
+              { url: '', name: '', prefixTitles: false, key: 'n1' },
+            ],
+            status: {},
+          };
       state.editor.nextKey = 100;
       state.view = 'editor';
       render();
@@ -155,7 +166,7 @@
           id: s.id,
           url: s.url.trim(),
           name: s.name.trim(),
-          prefix: ed.prefixTitles && s.name.trim() ? `${s.name.trim()}: ` : '',
+          prefix: s.prefixTitles && s.name.trim() ? `${s.name.trim()}: ` : '',
         }));
       return { name, sources };
     }
@@ -308,6 +319,35 @@
         else if (st.fetched) statusEl = h('span', { class: 'wa-chip wa-chip-ok', title: st.error ? `Serving cached copy: ${st.error}` : `Last fetched ${st.fetchedAt}` },
           icon('check'), `${st.eventCount} event${st.eventCount === 1 ? '' : 's'}`);
       }
+      const prefixBox = h('input', {
+        type: 'checkbox', checked: Boolean(src.prefixTitles), disabled: !src.name.trim(),
+        'aria-label': `Prefix event titles for subscription ${index + 1}`,
+        onChange: (e) => { src.prefixTitles = e.target.checked; },
+      });
+      const prefixLabel = h('label', { class: 'wa-checkbox wa-checkbox-inline' }, prefixBox, ' Prefix titles');
+
+      const labelInput = h('input', {
+        class: 'wa-input wa-input-label', type: 'text', placeholder: 'Label (optional)', value: src.name,
+        'aria-label': `Label for subscription ${index + 1}`,
+        // Deliberately no render() here: re-rendering replaces this very input on every
+        // keystroke, which drops focus after one letter. Update the dependent control in place.
+        onInput: (e) => { src.name = e.target.value; syncPrefixControl(); },
+      });
+
+      /** Keep the prefix toggle consistent with the label without rebuilding the row. */
+      function syncPrefixControl() {
+        const label = src.name.trim();
+        prefixBox.disabled = !label;
+        if (!label && src.prefixTitles) {
+          src.prefixTitles = false;
+          prefixBox.checked = false;
+        }
+        prefixLabel.title = label
+          ? `Show events from this subscription as "${label}: Event title"`
+          : 'Add a label first — it becomes the prefix';
+      }
+      syncPrefixControl();
+
       return h('div', { class: 'wa-source' },
         h('div', { class: 'wa-source-fields' },
           h('input', {
@@ -319,20 +359,22 @@
               const u = src.url.trim();
               if (!u || src.name || src.id) return;
               api().validateUrl(u).then((r) => {
-                if (r && r.calendarName && !src.name) { src.name = r.calendarName; render(); }
+                // Resolves while the user is probably already typing in the label field, so
+                // write straight into the input instead of re-rendering and stealing focus.
+                if (!r || !r.calendarName || src.name) return;
+                src.name = r.calendarName;
+                labelInput.value = r.calendarName;
+                syncPrefixControl();
               }).catch(() => {});
             },
           }),
-          h('input', {
-            class: 'wa-input wa-input-label', type: 'text', placeholder: 'Label (optional)', value: src.name,
-            'aria-label': `Label for subscription ${index + 1}`,
-            onInput: (e) => { src.name = e.target.value; },
-          }),
+          labelInput,
+          prefixLabel,
         ),
         statusEl,
         h('button', {
           class: 'wa-iconbtn', title: 'Remove this subscription',
-          onClick: () => { ed.sources.splice(index, 1); if (!ed.sources.length) ed.sources.push({ url: '', name: '', key: `n${ed.nextKey++}` }); render(); },
+          onClick: () => { ed.sources.splice(index, 1); if (!ed.sources.length) ed.sources.push({ url: '', name: '', prefixTitles: false, key: `n${ed.nextKey++}` }); render(); },
         }, icon('close')),
       );
     }
@@ -360,11 +402,8 @@
           h('div', { class: 'wa-section' },
             h('label', { class: 'wa-label' }, 'Subscriptions'),
             h('div', { class: 'wa-sources' }, ed.sources.map((s, i) => sourceRow(ed, s, i))),
-            h('button', { class: 'wa-btn wa-btn-text', onClick: () => { ed.sources.push({ url: '', name: '', key: `n${ed.nextKey++}` }); render(); focusLastUrl(); } }, icon('add'), 'Add another subscription'),
-            h('label', { class: 'wa-checkbox' },
-              h('input', { type: 'checkbox', checked: ed.prefixTitles, onChange: (e) => { ed.prefixTitles = e.target.checked; } }),
-              ' Prefix event titles with the label (e.g. "Wolves: Game vs Rockets")',
-            ),
+            h('button', { class: 'wa-btn wa-btn-text', onClick: () => { ed.sources.push({ url: '', name: '', prefixTitles: false, key: `n${ed.nextKey++}` }); render(); focusLastUrl(); } }, icon('add'), 'Add another subscription'),
+            h('p', { class: 'wa-muted wa-small' }, 'Tick "Prefix titles" on a subscription whose event names don\'t say which team they belong to — "scrimmage" becomes "Warriors: scrimmage". Leave it off for feeds that already name themselves.'),
           ),
           h('div', { class: 'wa-footer' },
             !isNew && h('button', { class: 'wa-btn wa-btn-danger-text', disabled: state.busy, onClick: remove }, icon('delete'), 'Delete'),
@@ -399,10 +438,13 @@
     }
 
     render();
+    // Both branches need .catch(fail): without it a rejected getConfig() (most often a
+    // stale service worker after the extension is reloaded under an open Calendar tab)
+    // leaves the dialog stuck on "Loading…" with nothing shown to the user.
     if (opts.initial && opts.initial.aggregate) {
-      api().getConfig().then((cfg) => (cfg && cfg.configured ? openEditor(opts.initial.aggregate) : loadList()));
+      api().getConfig().then((cfg) => (cfg && cfg.configured ? openEditor(opts.initial.aggregate) : loadList()), fail);
     } else if (opts.initial && opts.initial.create) {
-      api().getConfig().then((cfg) => (cfg && cfg.configured ? openEditor(null) : loadList()));
+      api().getConfig().then((cfg) => (cfg && cfg.configured ? openEditor(null) : loadList()), fail);
     } else {
       loadList();
     }

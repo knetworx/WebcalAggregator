@@ -37,11 +37,14 @@ export function isPrivateHost(hostname) {
  * is served so one flaky provider never blanks out the whole aggregate.
  */
 export class FeedFetcher {
-  constructor({ ttlMs = 15 * 60 * 1000, timeoutMs = 15000, maxBytes = 5 * 1024 * 1024, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ ttlMs = 15 * 60 * 1000, timeoutMs = 15000, maxBytes = 5 * 1024 * 1024, fetchImpl } = {}) {
     this.ttlMs = ttlMs;
     this.timeoutMs = timeoutMs;
     this.maxBytes = maxBytes;
-    this.fetchImpl = fetchImpl;
+    // Bound to globalThis: calling an unbound global fetch as `this.fetchImpl(...)` passes
+    // the FeedFetcher as its `this`, which Node tolerates but workerd rejects with
+    // "Illegal invocation". An injected fetchImpl is used as-is so tests can pass closures.
+    this.fetchImpl = fetchImpl ?? globalThis.fetch.bind(globalThis);
     /** @type {Map<string, {calendar:object, fetchedAt:number, eventCount:number, error:string|null, errorAt:number|null, inflight:Promise|null}>} */
     this.cache = new Map();
   }
