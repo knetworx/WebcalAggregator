@@ -1,5 +1,7 @@
 # WebcalAggregator
 
+Disclaimer: This plugin was created primarily with Claude Code (including the rest of the README below this disclaimer.) I really only wanted it for my own usage, and couldn't find an existing extension that I liked. The only reason I've made the repo public is so I could provide a privacy policy URL to Chrome so I could properly host the plugin on the Chrome Web Store and install it to my other computers.
+
 Combine many calendar subscriptions (hockey teams, physio, massage, chiro, …) into **one webcal link** you can hand to your work calendar, your partner, or anyone else. Add or remove subscriptions later and every subscriber picks up the change automatically; the link never changes.
 
 Two parts:
